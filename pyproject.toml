@@ -1,0 +1,32 @@
+[project]
+name = "watcher-agent"
+version = "0.2.0"
+description = "Watcher Agent: real Antigravity CLI planning, real OpenCode CLI implementation, and independent evidence-based verification"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+# IMPORTANT: only "watcher" is installed. "agy" belongs to the real
+# Antigravity CLI and must never be shadowed by this package.
+watcher = "watcher_agent.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["watcher_agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = [
+    ".git",
+    ".pytest_cache",
+    "disposable_workspace",
+    "__pycache__",
+    "*.egg-info",
+]
