@@ -10,8 +10,11 @@ from watcher_agent.safe_commands import (
     detect_build_command,
     detect_test_command,
     display_command,
+    find_disallowed_write_paths,
     intent_to_add_untracked,
     is_generated_path,
+    is_opencode_internal_path,
+    is_path_within_directory,
     map_windows_node_shim,
     redact_secrets,
     resolve_executable_args,
@@ -192,3 +195,44 @@ def test_redact_secrets():
     assert "abcdefghijklmnop" not in cleaned
     assert "user:pass" not in cleaned
     assert "***REDACTED***" in cleaned
+
+
+def test_is_opencode_internal_path():
+    assert is_opencode_internal_path(".opencode/config.json")
+    assert is_opencode_internal_path(r"sub\.opencode\generated.py")
+    assert is_opencode_internal_path(r"C:\Users\me\.OPENCODE\plan\notes.md")
+    assert not is_opencode_internal_path("src/opencode_helper.py")
+    assert not is_opencode_internal_path("my.opencode_backup/app.py")
+    assert not is_opencode_internal_path("")
+
+
+def test_is_path_within_directory(tmp_path):
+    project = tmp_path / "project"
+    sibling = tmp_path / "project_other"
+    project.mkdir()
+    sibling.mkdir()
+
+    assert is_path_within_directory("src/app.py", str(project))
+    assert is_path_within_directory(str(project / "src" / "app.py"), str(project))
+    assert not is_path_within_directory("../project_other/leak.py", str(project))
+    assert not is_path_within_directory(str(sibling / "leak.py"), str(project))
+
+
+def test_find_disallowed_write_paths(tmp_path):
+    project = tmp_path / "workspace"
+    project.mkdir()
+    outside = tmp_path / "outside.py"
+    paths = [
+        "src/valid.py",
+        r".opencode\bad.py",
+        "nested/.opencode/tool.js",
+        str(outside),
+        str(project / "tests" / "test_valid.py"),
+    ]
+    assert find_disallowed_write_paths(paths, str(project)) == sorted(
+        [
+            ".opencode/bad.py",
+            "nested/.opencode/tool.js",
+            str(outside).replace("\\", "/"),
+        ]
+    )
