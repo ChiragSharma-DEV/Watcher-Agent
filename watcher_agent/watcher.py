@@ -23,6 +23,7 @@ from .safe_commands import (
     display_command,
     intent_to_add_untracked,
     is_generated_path,
+    is_opencode_internal_path,
     redact_secrets,
     resolve_executable_args,
     split_command,
@@ -241,16 +242,16 @@ class WatcherAgent:
         result.evidence["baseline_ref"] = baseline
 
         # Step 1: capture diff and changed files.
-        diff = self._run_git(["diff", baseline])
-        staged = "" if self.baseline_ref else self._run_git(["diff", "--cached"])
+        diff = self._run_git(["diff", "--relative", baseline])
+        staged = "" if self.baseline_ref else self._run_git(["diff", "--relative", "--cached"])
         untracked = self._run_git(["ls-files", "--others", "--exclude-standard"])
         full_diff = (staged + "\n" + diff).strip()
         result.git_diff = redact_secrets(full_diff)
 
         changed = set()
-        name_sources = [self._run_git(["diff", "--name-only", baseline]), untracked]
+        name_sources = [self._run_git(["diff", "--relative", "--name-only", baseline]), untracked]
         if not self.baseline_ref:
-            name_sources.append(self._run_git(["diff", "--cached", "--name-only"]))
+            name_sources.append(self._run_git(["diff", "--relative", "--cached", "--name-only"]))
         for block in name_sources:
             for line in block.splitlines():
                 name = line.strip()
@@ -414,6 +415,7 @@ class WatcherAgent:
                 "docs_added_lines": analysis["docs_added_lines"],
                 "substantive_added_lines": analysis["substantive"],
                 "prohibited_files": analysis.get("prohibited_files", []),
+                "opencode_paths": analysis.get("opencode_paths", []),
                 "hard_mutation_guard_passed": not bool(analysis.get("prohibited_files")),
             }
         )
@@ -570,6 +572,14 @@ class WatcherAgent:
                     "--allow-code-fixes is specified."
                 )
 
+        opencode_paths = [f for f in changed if is_opencode_internal_path(f)]
+        if opencode_paths:
+            result.errors.append(
+                "Disallowed write inside .opencode directory: "
+                + ", ".join(sorted(opencode_paths))
+                + f". Code must be written directly inside {root}."
+            )
+
         frontend_changed = [
             f for f in source_changed if os.path.splitext(f)[1].lower() in FRONTEND_EXTENSIONS
         ]
@@ -646,6 +656,7 @@ class WatcherAgent:
             or (mock_only and not backend_evidence)
             or (frontend_only and bool(backend_signals))
             or bool(prohibited_files)
+            or bool(opencode_paths)
         )
 
         return {
@@ -663,6 +674,7 @@ class WatcherAgent:
             "incomplete": bool(incomplete_findings),
             "substantive": substantive,
             "prohibited_files": prohibited_files,
+            "opencode_paths": opencode_paths,
             "blockers": blockers,
         }
 
