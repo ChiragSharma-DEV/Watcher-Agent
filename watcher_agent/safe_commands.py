@@ -170,6 +170,49 @@ def is_generated_path(path: str) -> bool:
     return bool(_GENERATED_FILE_RE.search(normalized))
 
 
+def is_opencode_internal_path(path: str) -> bool:
+    """Return True if ``path`` targets any ``.opencode`` directory."""
+    normalized = str(path).replace("\\", "/").strip("/")
+    if not normalized:
+        return False
+    parts = [part.lower() for part in normalized.split("/") if part]
+    return ".opencode" in parts
+
+
+def is_path_within_directory(path: str, working_directory: str) -> bool:
+    """Return True if ``path`` resolves inside ``working_directory``."""
+    raw = str(path or "").strip()
+    if not raw:
+        return True
+    base = os.path.abspath(os.path.expanduser(working_directory))
+    expanded = os.path.expanduser(raw)
+    if os.path.isabs(expanded):
+        candidate = os.path.abspath(expanded)
+    else:
+        candidate = os.path.abspath(os.path.join(base, expanded))
+    try:
+        common = os.path.commonpath([os.path.normcase(base), os.path.normcase(candidate)])
+    except ValueError:
+        return False
+    return common == os.path.normcase(base)
+
+
+def find_disallowed_write_paths(
+    paths: Sequence[str], working_directory: str
+) -> list[str]:
+    """Return paths that write inside ``.opencode`` or escape ``working_directory``."""
+    disallowed: set[str] = set()
+    for path in paths:
+        item = str(path or "").strip()
+        if not item:
+            continue
+        if is_opencode_internal_path(item) or not is_path_within_directory(
+            item, working_directory
+        ):
+            disallowed.add(item.replace("\\", "/"))
+    return sorted(disallowed)
+
+
 def intent_to_add_untracked(root: str, timeout: int = 30) -> list[str]:
     """Mark non-generated untracked files intent-to-add so diffs include them.
 
