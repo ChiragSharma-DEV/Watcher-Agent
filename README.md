@@ -261,7 +261,8 @@ watcher verify --json > verification.json
 | `--require-backend` | `verify` | Enforce backend/persistence evidence even without task text. |
 | `--task "text"` | `verify` | Original task prompt used for backend-signal & audit detection. |
 | `--build` | `verify` | Auto-detect and run a build command. |
-| `--standalone` | `run` | Run OpenCode with `--standalone` (private server). |
+| `--standalone` | `run` | Run OpenCode with an isolated private server rooted in `--dir` (default: enabled). |
+| `--no-standalone` | `run` | Connect OpenCode to the shared background service instead of a private server. |
 | `--dry-run` | `run`, `plan`, `verify` | Preview commands and environment without modifying files. |
 | `--json` | all | Emit structured JSON output to stdout. |
 | `--offline-planner` | `run`, `plan` | Legacy heuristic planner for offline/unit testing (not real `agy`). |
