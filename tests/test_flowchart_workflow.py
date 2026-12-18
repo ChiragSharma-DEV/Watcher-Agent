@@ -550,3 +550,65 @@ def test_antigravity_api_failure_transitions_to_blocked():
         mock_executor.execute.assert_not_called()
         # Verify terminal state in transitions
         assert result.transitions[-1]["to"] == "BLOCKED"
+
+
+def test_orchestrator_rejects_opencode_write_and_recovers_in_target_dir():
+    """Validates that a cycle-1 write into .opencode fails verification and recovers when fixed in target cwd."""
+    with tempfile.TemporaryDirectory() as td:
+        subprocess.run(["git", "init"], cwd=td, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "T"], cwd=td, check=True)
+        subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=td, check=True)
+
+        app_file = os.path.join(td, "app.py")
+        with open(app_file, "w", encoding="utf-8") as f:
+            f.write("def value(): return 1\n")
+        subprocess.run(["git", "add", "."], cwd=td, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=td, check=True)
+
+        test_cmd = 'python -c "import app; assert app.value() == 2"'
+        orch = Orchestrator(
+            working_directory=td,
+            max_correction_cycles=2,
+            test_command=test_cmd,
+            antigravity=AntigravityAgent(working_directory=td, test_command=test_cmd),
+        )
+
+        call_count = {"n": 0}
+
+        def fake_execute(instruction):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                oc_dir = os.path.join(td, ".opencode")
+                os.makedirs(oc_dir, exist_ok=True)
+                with open(os.path.join(oc_dir, "app.py"), "w", encoding="utf-8") as handle:
+                    handle.write("def value(): return 2\n")
+                return ExecutionResult(
+                    instruction_id=instruction.instruction_id,
+                    success=False,
+                    exit_code=0,
+                    git_diff=OpenCodeExecutor._capture_git_diff(td),
+                    error="Disallowed write inside .opencode/app.py",
+                )
+            # Cycle 2 fixes it: removes .opencode leak and updates target app.py
+            oc_file = os.path.join(td, ".opencode", "app.py")
+            if os.path.exists(oc_file):
+                os.remove(oc_file)
+            with open(app_file, "w", encoding="utf-8") as handle:
+                handle.write("def value(): return 2\n")
+            return ExecutionResult(
+                instruction_id=instruction.instruction_id,
+                success=True,
+                exit_code=0,
+                git_diff=OpenCodeExecutor._capture_git_diff(td),
+            )
+
+        mock_executor = MagicMock()
+        mock_executor.version.return_value = "opencode v2.2.5"
+        mock_executor.execute.side_effect = fake_execute
+        orch.executor = mock_executor
+
+        result = orch.run("Update value() in app.py to return 2")
+        assert result.success is True
+        assert result.status == "COMPLETE"
+        assert result.cycles_used == 2
+        assert "CORRECTING" in [t["to"] for t in result.transitions]
