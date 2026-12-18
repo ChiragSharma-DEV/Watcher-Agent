@@ -15,7 +15,12 @@ import subprocess
 from typing import Any
 
 from .message import CodingInstruction, ExecutionResult
-from .safe_commands import intent_to_add_untracked, redact_secrets, truncate
+from .safe_commands import (
+    find_disallowed_write_paths,
+    intent_to_add_untracked,
+    redact_secrets,
+    truncate,
+)
 
 
 class OpenCodeNotFoundError(RuntimeError):
@@ -36,7 +41,7 @@ class OpenCodeExecutor:
         auto_approve: bool = True,
         timeout_seconds: int = 900,
         model: str | None = None,
-        standalone: bool = False,
+        standalone: bool = True,
         logger=None,
     ):
         self.working_directory = os.path.abspath(
@@ -196,7 +201,10 @@ class OpenCodeExecutor:
     def build_command(self, instruction: CodingInstruction) -> list[str]:
         """Build the real OpenCode CLI argument list for an instruction."""
         prompt = truncate(
-            redact_secrets(self._build_prompt(instruction)), self.MAX_PROMPT_CHARS
+            redact_secrets(
+                self._build_prompt(instruction, working_directory=self.working_directory)
+            ),
+            self.MAX_PROMPT_CHARS,
         )
         cmd = [
             self.command,
@@ -233,6 +241,8 @@ class OpenCodeExecutor:
             + " ".join(_quote_for_display(part) for part in cmd[:2])
             + " <prompt> --format json"
         )
+
+        before_opencode = self._snapshot_opencode_files(wd)
 
         stdout_text = ""
         stderr_text = ""
@@ -285,10 +295,31 @@ class OpenCodeExecutor:
             stderr_text if return_code != 0 else ""
         )
         files_touched = parsed.get("files_touched", []) or []
+        files_written = parsed.get("files_written", []) or []
+
+        after_opencode = self._snapshot_opencode_files(wd)
+        changed_opencode = sorted(
+            rel
+            for rel, stamp in after_opencode.items()
+            if before_opencode.get(rel) != stamp
+        )
+        disallowed_paths = sorted(
+            set(find_disallowed_write_paths(files_written, wd)) | set(changed_opencode)
+        )
+        success = return_code == 0
+        if disallowed_paths:
+            success = False
+            guard_msg = (
+                "OpenCode wrote or modified disallowed path(s) inside .opencode or "
+                f"outside target working directory ({wd}): "
+                + ", ".join(disallowed_paths)
+                + ". Write code only inside the target working directory."
+            )
+            error_msg = f"{guard_msg}\n{error_msg}".strip() if error_msg else guard_msg
 
         return ExecutionResult(
             instruction_id=instruction.instruction_id,
-            success=return_code == 0,
+            success=success,
             exit_code=return_code,
             stdout=redact_secrets(stdout_text),
             stderr=redact_secrets(stderr_text),
@@ -297,6 +328,26 @@ class OpenCodeExecutor:
             error=redact_secrets(str(error_msg)),
             files_touched=files_touched,
         )
+
+    @staticmethod
+    def _snapshot_opencode_files(working_directory: str) -> dict[str, tuple[int, int]]:
+        """Record ``(mtime_ns, size)`` for any existing ``.opencode`` files under ``working_directory``."""
+        snapshots: dict[str, tuple[int, int]] = {}
+        skip = {".git", "node_modules", "__pycache__", ".venv", "venv"}
+        for current, dirs, files in os.walk(working_directory):
+            dirs[:] = [d for d in dirs if d not in skip]
+            rel_dir = os.path.relpath(current, working_directory).replace("\\", "/")
+            dir_parts = [p.lower() for p in rel_dir.split("/") if p and p != "."]
+            if ".opencode" in dir_parts:
+                for name in files:
+                    full = os.path.join(current, name)
+                    rel = os.path.relpath(full, working_directory).replace("\\", "/")
+                    try:
+                        st = os.stat(full)
+                        snapshots[rel] = (st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        snapshots[rel] = (-1, -1)
+        return snapshots
 
     # ------------------------------------------------------------------
     # Git evidence
@@ -319,7 +370,7 @@ class OpenCodeExecutor:
                 return ""
             intent_to_add_untracked(working_directory)
             proc = subprocess.run(
-                ["git", "diff", baseline_ref or "HEAD"],
+                ["git", "diff", "--relative", baseline_ref or "HEAD"],
                 cwd=working_directory,
                 capture_output=True,
                 text=True,
@@ -336,11 +387,19 @@ class OpenCodeExecutor:
     # Prompt construction
     # ------------------------------------------------------------------
     @staticmethod
-    def _build_prompt(instruction: CodingInstruction) -> str:
+    def _build_prompt(
+        instruction: CodingInstruction,
+        working_directory: str | None = None,
+    ) -> str:
         """Build a concrete prompt from Antigravity's instruction."""
+        raw_dir = (instruction.working_directory or working_directory or "").strip()
+        target_dir = os.path.abspath(os.path.expanduser(raw_dir)) if raw_dir else ""
         lines: list[str] = []
         lines.append("You are the implementation agent (OpenCode).")
         lines.append("")
+        if target_dir:
+            lines.append(f"Target working directory: {target_dir}")
+            lines.append("")
         lines.append(f"Task: {instruction.task}")
         lines.append("")
         lines.append("Expected changes (from Antigravity):")
@@ -368,10 +427,19 @@ class OpenCodeExecutor:
             lines.append(truncate(redact_secrets(context_text), 12000))
             lines.append("")
         lines.append("RULES:")
-        lines.append("- Work only inside the current project directory.")
+        if target_dir:
+            lines.append(
+                f"- Work and write ALL files strictly inside this target working directory: {target_dir}"
+            )
+        else:
+            lines.append("- Work and write ALL files strictly inside the current project directory.")
+        lines.append(
+            "- NEVER create, edit, or write source code or project files inside any "
+            "'.opencode' folder (such as ./.opencode or ~/.opencode)."
+        )
         lines.append("- Implement real behavior; never replace the requirement with a mock,")
         lines.append("  stub, hardcoded value, or frontend-only shell.")
-        lines.append("- Do not modify or delete files outside the project.")
+        lines.append("- Do not modify or delete files outside the target project directory.")
         lines.append("- Run the acceptance tests before finishing.")
         lines.append("")
         lines.append(
@@ -409,6 +477,20 @@ def _parse_opencode_output(stdout_text: str) -> dict[str, Any]:
     text_chunks: list[str] = []
     tool_errors: list[str] = []
     files_touched: list[str] = []
+    files_written: list[str] = []
+    read_only_tools = {
+        "read",
+        "glob",
+        "grep",
+        "list",
+        "ls",
+        "find",
+        "view",
+        "webfetch",
+        "websearch",
+        "todoread",
+        "question",
+    }
 
     for line in lines:
         if not (line.startswith("{") and line.endswith("}")):
@@ -426,6 +508,7 @@ def _parse_opencode_output(stdout_text: str) -> dict[str, Any]:
             if chunk:
                 text_chunks.append(str(chunk))
         elif obj_type == "tool_use" and isinstance(part, dict):
+            tool_name = str(part.get("tool", "") or "").strip().lower()
             state = part.get("state", {}) if isinstance(part.get("state"), dict) else {}
             if state.get("status") == "error":
                 tool_errors.append(str(state.get("error", "")))
@@ -434,6 +517,8 @@ def _parse_opencode_output(stdout_text: str) -> dict[str, Any]:
                 value = tool_input.get(key)
                 if isinstance(value, str) and value:
                     files_touched.append(value)
+                    if tool_name not in read_only_tools:
+                        files_written.append(value)
         elif obj_type == "error":
             tool_errors.append(str(obj.get("error", "")))
 
@@ -459,4 +544,6 @@ def _parse_opencode_output(stdout_text: str) -> dict[str, Any]:
         parsed["error"] = "; ".join(err for err in tool_errors if err)
     if files_touched:
         parsed["files_touched"] = sorted(set(files_touched))
+    if files_written:
+        parsed["files_written"] = sorted(set(files_written))
     return parsed
