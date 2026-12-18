@@ -205,3 +205,49 @@ def test_is_documentation_task_requires_doc_plan():
     assert is_documentation_task("write the audit report", ["REPORT.md"])
     assert not is_documentation_task("write the audit report", ["src/service.py"])
     assert not is_documentation_task("fix the login bug", ["README.md"])
+
+
+def test_watcher_rejects_changes_inside_opencode_directory():
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td)
+        with open(os.path.join(td, "app.py"), "w", encoding="utf-8") as handle:
+            handle.write("def run(): return 1\n")
+        subprocess.run(["git", "add", "."], cwd=td, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=td, check=True)
+
+        oc_dir = os.path.join(td, ".opencode")
+        os.makedirs(oc_dir, exist_ok=True)
+        with open(os.path.join(oc_dir, "generated.py"), "w", encoding="utf-8") as handle:
+            handle.write("def leaked(): return 99\n")
+
+        watcher = WatcherAgent(working_directory=td, test_command='python -c "exit(0)"')
+        result = watcher.verify()
+
+        assert result.passed is False
+        assert ".opencode/generated.py" in result.evidence["opencode_paths"]
+        assert any(".opencode" in err for err in result.errors)
+
+
+def test_watcher_verify_subdirectory_scopes_git_diff_to_cwd():
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td)
+        sub = os.path.join(td, "sub")
+        os.makedirs(sub)
+        with open(os.path.join(td, "root.py"), "w", encoding="utf-8") as handle:
+            handle.write("root = 1\n")
+        with open(os.path.join(sub, "mod.py"), "w", encoding="utf-8") as handle:
+            handle.write("val = 1\n")
+        subprocess.run(["git", "add", "."], cwd=td, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=td, check=True)
+
+        # Modify both root.py and sub/mod.py; Watcher pointed at sub/ must only see mod.py.
+        with open(os.path.join(td, "root.py"), "w", encoding="utf-8") as handle:
+            handle.write("root = 2\n")
+        with open(os.path.join(sub, "mod.py"), "w", encoding="utf-8") as handle:
+            handle.write("val = 2\n")
+
+        watcher = WatcherAgent(working_directory=sub, test_command='python -c "exit(0)"')
+        result = watcher.verify(expected_files=["mod.py"])
+
+        assert result.passed is True
+        assert result.files_changed == ["mod.py"]

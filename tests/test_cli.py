@@ -21,6 +21,20 @@ def test_parser_run_defaults_to_current_directory():
     assert args.dir is None
     assert args.max_cycles == 3
     assert args.dry_run is False
+    assert args.standalone is True
+
+
+def test_parser_no_standalone_flag():
+    parser = build_parser()
+    args = parser.parse_args(["run", "Do task", "--no-standalone"])
+    assert args.standalone is False
+
+
+def test_cli_defaults_to_caller_cwd(tmp_path, monkeypatch):
+    from watcher_agent.cli import _resolve_dir
+
+    monkeypatch.chdir(tmp_path)
+    assert _resolve_dir(None) == str(tmp_path.resolve())
 
 
 def test_parser_supports_required_flags():
