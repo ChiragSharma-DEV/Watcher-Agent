@@ -168,6 +168,8 @@ def build_plan_prompt(task: str, context: ProjectContext) -> str:
         "independent Watcher verification.\n\n"
         "Analyze the project and the user's task, then produce a concrete "
         "implementation plan that will be handed to the OpenCode CLI.\n"
+        "All files to modify MUST live inside the target project root; never plan "
+        "or instruct writes inside any '.opencode' directory.\n"
         "Do not implement anything yourself. Do not claim success. "
         "Pay special attention to preventing mock-only, stub-only, or "
         "frontend-only solutions when the task requires real backend logic.\n\n"

@@ -190,7 +190,7 @@ class Orchestrator:
         model: str | None = None,
         opencode_model: str | None = None,
         antigravity_model: str | None = None,
-        standalone: bool = False,
+        standalone: bool = True,
         dry_run: bool = False,
         antigravity: Any | None = None,
         artifacts_dir: str | None = None,
@@ -522,6 +522,8 @@ class Orchestrator:
                 f"exit={execution.exit_code} success={execution.success} "
                 f"diff_lines={len(execution.git_diff.splitlines())}"
             )
+            if execution.error:
+                self._log(f"[OPENCODE] Error: {truncate(execution.error, 400)}")
             self._save_artifact(
                 f"cycle-{cycle}-execution.json",
                 {
@@ -1010,9 +1012,10 @@ class Orchestrator:
             self._log("[ANTIGRAVITY] Real CLI not available; would fail unless configured.")
         if self.executor is not None:
             self._log("[OPENCODE] Would run:")
+            standalone_flag = " --standalone" if self.standalone else ""
             self._log(
                 "  " + " ".join(_display(part) for part in [self.executor.command, "run"])
-                + " <antigravity instruction> --format json --auto"
+                + f" <antigravity instruction> --format json{standalone_flag} --auto"
             )
         else:
             self._log(f"[OPENCODE] Not available: {self._executor_error}")

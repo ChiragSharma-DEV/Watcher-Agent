@@ -377,7 +377,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run", help="Run the full Antigravity -> OpenCode -> Watcher workflow")
     p_run.add_argument("task", help="Task description")
     p_run.add_argument("--max-cycles", type=int, default=3, help="Maximum correction cycles (1-20)")
-    p_run.add_argument("--standalone", action="store_true", help="Run OpenCode with a private server")
+    p_run.add_argument(
+        "--standalone",
+        action="store_true",
+        default=True,
+        help="Run OpenCode with an isolated private server rooted in --dir (default: enabled)",
+    )
+    p_run.add_argument(
+        "--no-standalone",
+        dest="standalone",
+        action="store_false",
+        help="Connect OpenCode to the shared background service instead of a private server",
+    )
     p_run.add_argument("--offline-planner", action="store_true", help="Use the legacy heuristic planner instead of the real Antigravity CLI (not recommended)")
     p_run.add_argument(
         "--allow-docs-only",
