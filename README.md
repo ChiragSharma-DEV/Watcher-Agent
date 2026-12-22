@@ -261,7 +261,8 @@ watcher verify --json > verification.json
 | `--require-backend` | `verify` | Enforce backend/persistence evidence even without task text. |
 | `--task "text"` | `verify` | Original task prompt used for backend-signal & audit detection. |
 | `--build` | `verify` | Auto-detect and run a build command. |
-| `--standalone` | `run` | Run OpenCode with `--standalone` (private server). |
+| `--standalone` | `run` | Run OpenCode with an isolated private server rooted in `--dir` (default: enabled). |
+| `--no-standalone` | `run` | Connect OpenCode to the shared background service instead of a private server. |
 | `--dry-run` | `run`, `plan`, `verify` | Preview commands and environment without modifying files. |
 | `--json` | all | Emit structured JSON output to stdout. |
 | `--offline-planner` | `run`, `plan` | Legacy heuristic planner for offline/unit testing (not real `agy`). |
@@ -277,6 +278,7 @@ watcher verify --json > verification.json
 - **Destructive operation guard:** Blocks dangerous invocations such as `rm -rf`, `del /f`, `format`, `git reset --hard`, `git clean -fdx`, and `git push --force`.
 - **Windows shim translation:** Maps Node package manager `.cmd`/`.ps1` shims (`npm`, `npx`, `yarn`, `pnpm`) directly to `node <cli.js>` without invoking a shell.
 - **Secret redaction & isolated artifacts:** Redacts tokens, Bearer credentials, private keys, and connection strings before writing logs or JSON evidence under `%TEMP%\watcher-agent\<id>\`.
+- **Target-directory & `.opencode` containment:** Runs OpenCode in `--standalone` mode rooted at the caller's `--dir` / current working directory by default, scopes diffs via `git diff --relative`, and blocks writes inside `.opencode/` or outside the target project directory.
 - **Authoritative Watcher gate:** Antigravity cannot approve an implementation if Watcher verification fails or returns `NOT VERIFIED`.
 
 ---
